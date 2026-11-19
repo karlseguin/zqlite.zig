@@ -41,6 +41,13 @@ pub const Conn = struct {
         }
     }
 
+    pub fn extendedResultCode(self: Conn, enabled: bool) !void {
+        const rc = c.sqlite3_extended_result_codes(self.conn, @intFromBool(enabled));
+        if (rc != c.SQLITE_OK) {
+            return errorFromCode(rc);
+        }
+    }
+
     pub fn busyTimeout(self: Conn, ms: c_int) !void {
         const rc = c.sqlite3_busy_timeout(self.conn, ms);
         if (rc != c.SQLITE_OK) {
@@ -101,6 +108,15 @@ pub const Conn = struct {
 
     pub fn lastInsertedRowId(self: Conn) i64 {
         return @intCast(c.sqlite3_last_insert_rowid(self.conn));
+    }
+
+    pub fn scalar(self: Conn, comptime T: type, sql: []const u8, values: anytype) !?T {
+        var r = try self.row(sql, values) orelse return null;
+        defer r.deinit();
+        if (c.sqlite3_column_type(r.stmt.stmt, 0) == c.SQLITE_NULL) {
+            return null;
+        }
+        return r.get(T, 0);
     }
 
     pub fn row(self: Conn, sql: []const u8, values: anytype) !?Row {
