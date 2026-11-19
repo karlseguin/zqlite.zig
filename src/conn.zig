@@ -10,7 +10,7 @@ pub const Conn = struct {
     conn: *c.sqlite3,
     _pool: ?*zqlite.Pool = null,
 
-    pub fn init(path: [*:0]const u8, flags: c_int) !Conn {
+    pub fn init(path: [*:0]const u8, flags: c_int) Error!Conn {
         // sqlite requires either READONLY or READWRITE flag
         var full_flags = flags;
         if (flags & c.SQLITE_OPEN_READONLY != c.SQLITE_OPEN_READONLY) {
@@ -34,42 +34,42 @@ pub const Conn = struct {
     }
 
     // in case someone cares about getting this error
-    pub fn tryClose(self: Conn) !void {
+    pub fn tryClose(self: Conn) Error!void {
         const rc = c.sqlite3_close_v2(self.conn);
         if (rc != c.SQLITE_OK) {
             return errorFromCode(rc);
         }
     }
 
-    pub fn extendedResultCode(self: Conn, enabled: bool) !void {
+    pub fn extendedResultCode(self: Conn, enabled: bool) Error!void {
         const rc = c.sqlite3_extended_result_codes(self.conn, @intFromBool(enabled));
         if (rc != c.SQLITE_OK) {
             return errorFromCode(rc);
         }
     }
 
-    pub fn busyTimeout(self: Conn, ms: c_int) !void {
+    pub fn busyTimeout(self: Conn, ms: c_int) Error!void {
         const rc = c.sqlite3_busy_timeout(self.conn, ms);
         if (rc != c.SQLITE_OK) {
             return errorFromCode(rc);
         }
     }
 
-    pub fn exec(self: Conn, sql: []const u8, values: anytype) !void {
+    pub fn exec(self: Conn, sql: []const u8, values: anytype) Error!void {
         const stmt = try self.prepare(sql);
         defer stmt.deinit();
         try stmt.bind(values);
         try stmt.stepToCompletion();
     }
 
-    pub fn execNoArgs(self: Conn, sql: [*:0]const u8) !void {
+    pub fn execNoArgs(self: Conn, sql: [*:0]const u8) Error!void {
         const rc = c.sqlite3_exec(self.conn, sql, null, null, null);
         if (rc != c.SQLITE_OK) {
             return errorFromCode(rc);
         }
     }
 
-    pub fn prepare(self: Conn, sql: []const u8) !Stmt {
+    pub fn prepare(self: Conn, sql: []const u8) Error!Stmt {
         var n_stmt: ?*c.sqlite3_stmt = null;
         var pz_tail: [*:0]const u8 = undefined;
 
@@ -110,7 +110,7 @@ pub const Conn = struct {
         return @intCast(c.sqlite3_last_insert_rowid(self.conn));
     }
 
-    pub fn scalar(self: Conn, comptime T: type, sql: []const u8, values: anytype) !?T {
+    pub fn scalar(self: Conn, comptime T: type, sql: []const u8, values: anytype) Error!?T {
         var r = try self.row(sql, values) orelse return null;
         defer r.deinit();
         if (c.sqlite3_column_type(r.stmt.stmt, 0) == c.SQLITE_NULL) {
@@ -119,7 +119,7 @@ pub const Conn = struct {
         return r.get(T, 0);
     }
 
-    pub fn row(self: Conn, sql: []const u8, values: anytype) !?Row {
+    pub fn row(self: Conn, sql: []const u8, values: anytype) Error!?Row {
         const stmt = try self.prepare(sql);
         errdefer stmt.deinit();
 
@@ -131,22 +131,22 @@ pub const Conn = struct {
         return .{ .stmt = stmt };
     }
 
-    pub fn rows(self: Conn, sql: []const u8, values: anytype) !Rows {
+    pub fn rows(self: Conn, sql: []const u8, values: anytype) Error!Rows {
         const stmt = try self.prepare(sql);
         errdefer stmt.deinit();
         try stmt.bind(values);
         return .{ .stmt = stmt, .err = null };
     }
 
-    pub fn transaction(self: Conn) !void {
+    pub fn transaction(self: Conn) Error!void {
         return self.execNoArgs("begin");
     }
 
-    pub fn exclusiveTransaction(self: Conn) !void {
+    pub fn exclusiveTransaction(self: Conn) Error!void {
         return self.execNoArgs("begin exclusive");
     }
 
-    pub fn commit(self: Conn) !void {
+    pub fn commit(self: Conn) Error!void {
         try self.execNoArgs("commit");
     }
 
@@ -167,14 +167,14 @@ pub const Stmt = struct {
         _ = c.sqlite3_finalize(self.stmt);
     }
 
-    pub fn deinitErr(self: Stmt) !void {
+    pub fn deinitErr(self: Stmt) Error!void {
         const rc = c.sqlite3_finalize(self.stmt);
         if (rc != c.SQLITE_OK) {
             return errorFromCode(rc);
         }
     }
 
-    pub fn bind(self: Stmt, values: anytype) !void {
+    pub fn bind(self: Stmt, values: anytype) Error!void {
         const stmt = self.stmt;
         const T = @TypeOf(values);
         switch (@typeInfo(T)) {
@@ -199,11 +199,11 @@ pub const Stmt = struct {
         }
     }
 
-    pub fn bindValue(self: Stmt, value: anytype, index: usize) !void {
+    pub fn bindValue(self: Stmt, value: anytype, index: usize) Error!void {
         try _bind(@TypeOf(value), self.stmt, value, @intCast(index + 1));
     }
 
-    pub fn step(self: Stmt) !bool {
+    pub fn step(self: Stmt) Error!bool {
         const s = self.stmt;
         const rc = c.sqlite3_step(s);
         if (rc == c.SQLITE_DONE) {
@@ -215,7 +215,7 @@ pub const Stmt = struct {
         return true;
     }
 
-    pub fn stepToCompletion(self: Stmt) !void {
+    pub fn stepToCompletion(self: Stmt) Error!void {
         const stmt = self.stmt;
         while (true) {
             switch (c.sqlite3_step(stmt)) {
@@ -226,21 +226,21 @@ pub const Stmt = struct {
         }
     }
 
-    pub fn reset(self: Stmt) !void {
+    pub fn reset(self: Stmt) Error!void {
         switch (c.sqlite3_reset(self.stmt)) {
             c.SQLITE_OK => return,
             else => |rc| return errorFromCode(rc),
         }
     }
 
-    pub fn clearBindings(self: Stmt) !void {
+    pub fn clearBindings(self: Stmt) Error!void {
         switch (c.sqlite3_clear_bindings(self.stmt)) {
             c.SQLITE_OK => return,
             else => |rc| return errorFromCode(rc),
         }
     }
 
-    pub fn expandedSql(self: Stmt, allocator: std.mem.Allocator) ![]u8 {
+    pub fn expandedSql(self: Stmt, allocator: std.mem.Allocator) (Error || std.mem.Allocator.Error)![]u8 {
         const c_str = c.sqlite3_expanded_sql(self.stmt) orelse return error.NoMem;
         defer c.sqlite3_free(c_str);
         const len = std.mem.len(c_str);
@@ -377,7 +377,7 @@ pub const Stmt = struct {
         return -1;
     }
 
-    fn _bind(comptime T: type, stmt: *c.sqlite3_stmt, value: anytype, bind_index: c_int) !void {
+    fn _bind(comptime T: type, stmt: *c.sqlite3_stmt, value: anytype, bind_index: c_int) Error!void {
         var rc: c_int = 0;
 
         switch (@typeInfo(T)) {
@@ -456,7 +456,7 @@ pub const Row = struct {
         self.stmt.deinit();
     }
 
-    pub fn deinitErr(self: Row) !void {
+    pub fn deinitErr(self: Row) Error!void {
         return self.stmt.deinitErr();
     }
 
@@ -559,7 +559,7 @@ pub const Rows = struct {
         self.stmt.deinit();
     }
 
-    pub fn deinitErr(self: Rows) !void {
+    pub fn deinitErr(self: Rows) Error!void {
         return self.stmt.deinitErr();
     }
 

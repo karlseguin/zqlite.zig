@@ -10,7 +10,7 @@ pub const Rows = conn.Rows;
 pub const Stmt = conn.Stmt;
 pub const ColumnType = conn.ColumnType;
 
-pub fn open(path: [*:0]const u8, flags: c_int) !Conn {
+pub fn open(path: [*:0]const u8, flags: c_int) Error!Conn {
     return Conn.init(path, flags);
 }
 
@@ -54,6 +54,7 @@ pub const OpenFlags = struct {
 };
 
 pub const Error = error{
+    MultipleStatements, // zqlite specific
     Abort,
     Auth,
     Busy,
